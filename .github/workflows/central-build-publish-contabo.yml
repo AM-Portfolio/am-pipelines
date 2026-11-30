@@ -91,6 +91,11 @@ on:
         required: false
         type: boolean
         default: false
+      include_dr:
+        required: false
+        type: boolean
+        default: true
+        description: "Include the DR approval on main pushes"
       pipelines_ref:
         required: false
         type: string
@@ -626,7 +631,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) && '["dev","preprod","prod","dr"]' || '["dev","preprod"]') }}
+        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && inputs.include_dr && '["dev","preprod","prod","dr"]') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && '["dev","preprod","prod"]') || '["dev","preprod"]') }}
     runs-on: ubuntu-latest
     environment: ${{ matrix.env }}
     permissions:

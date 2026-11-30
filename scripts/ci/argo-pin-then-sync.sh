@@ -57,11 +57,8 @@ if [[ -n "$CURRENT" && "$CURRENT" == "$TAG" ]]; then
   echo "Pin already ${ENV}=${TAG}"
 else
   echo "Roll (pin first): set-image-tag service=${SVC} env=${ENV} tag=${TAG}"
-  if ! gh workflow run set-image-tag.yml -R AM-Portfolio/am-gitops \
-    -f service="${SVC}" -f env="${ENV}" -f tag="${TAG}"; then
-    echo "::error::set-image-tag dispatch failed"
-    exit 1
-  fi
+  chmod +x "${SCRIPT_DIR}/gh-dispatch-set-image-tag.sh"
+  "${SCRIPT_DIR}/gh-dispatch-set-image-tag.sh" "${SVC}" "${ENV}" "${TAG}"
 
   # Pin file on am-gitops main is SoT. Do NOT watch the shared set-image-tag run
   # list for success/failure — parallel Contabo Approves (other services/envs)

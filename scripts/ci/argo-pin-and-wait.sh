@@ -70,8 +70,8 @@ fi
 
 echo "Dispatch set-image-tag: service=${SVC} env=${ENV} tag=${TAG}"
 BEFORE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-gh workflow run set-image-tag.yml -R AM-Portfolio/am-gitops \
-  -f service="$SVC" -f env="$ENV" -f tag="$TAG"
+chmod +x "${SCRIPT_DIR}/gh-dispatch-set-image-tag.sh"
+"${SCRIPT_DIR}/gh-dispatch-set-image-tag.sh" "$SVC" "$ENV" "$TAG"
 
 # SoT is the pin file on main — do not fail because a sibling env/service set-image-tag
 # run completed with failure (matrix Contabo Approve races). Log matching runs only.

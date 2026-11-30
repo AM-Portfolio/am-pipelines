@@ -228,7 +228,7 @@ jobs:
         with:
           repository: ${{ inputs.portal_repo }}
           ref: ${{ inputs.portal_ref }}
-          path: ../am-modern-ui
+          path: am-modern-ui
           token: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Setup Flutter for portal build
@@ -237,6 +237,14 @@ jobs:
         with:
           channel: stable
           cache: true
+
+      - name: Link portal design system for local path dependencies
+        if: ${{ inputs.portal_repo != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # qa-portal-ui resolves ../../am-modern-ui from its package directory.
+          ln -sfn "$GITHUB_WORKSPACE/am-modern-ui" "$GITHUB_WORKSPACE/../am-modern-ui"
 
       - name: Generate portal design-system sources
         if: ${{ inputs.portal_repo != '' }}

@@ -1,7 +1,7 @@
-name: Central Build & Publish (Contabo gateways)
+name: Central Build & Publish (Contabo)
 
-# Slim reusable for am-gateways: no Feature GHCR notice, no GitOps pin, no Contabo-central.
-# Graph: Secrets+IaC ????????????????? Build ????????????????? Vuln ????????????????? Auto sync (main only) + Contabo Approve matrix.
+# Reusable Contabo workflow for services and portal-backed services.
+# Graph: Secrets+IaC → Build/Push → Vulnerability → Argo approvals/promotion.
 
 on:
   workflow_call:
@@ -31,6 +31,46 @@ on:
         required: false
         type: string
         default: "."
+      dockerfile:
+        required: false
+        type: string
+        default: "Dockerfile"
+        description: "Dockerfile path relative to the build working directory"
+      portal_repo:
+        required: false
+        type: string
+        default: ""
+        description: "Optional Flutter portal design-system repository to checkout before Docker build"
+      portal_ref:
+        required: false
+        type: string
+        default: "main"
+        description: "Ref of portal_repo to checkout"
+      portal_working_directory:
+        required: false
+        type: string
+        default: ""
+        description: "Optional Flutter portal directory relative to the caller workspace"
+      portal_base_href:
+        required: false
+        type: string
+        default: "/"
+      portal_api_base:
+        required: false
+        type: string
+        default: ""
+      portal_root_path:
+        required: false
+        type: string
+        default: ""
+      portal_keycloak_issuer:
+        required: false
+        type: string
+        default: ""
+      portal_keycloak_client_id:
+        required: false
+        type: string
+        default: ""
       skip_security_scan:
         required: false
         type: boolean
@@ -181,6 +221,58 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Checkout Flutter portal design system
+        if: ${{ inputs.portal_repo != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.portal_repo }}
+          ref: ${{ inputs.portal_ref }}
+          path: ../am-modern-ui
+          token: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Setup Flutter for portal build
+        if: ${{ inputs.portal_repo != '' }}
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate portal design-system sources
+        if: ${{ inputs.portal_repo != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in am_common am_design_system; do
+            (
+              cd "../am-modern-ui/${package}"
+              flutter pub get
+              dart run build_runner build --delete-conflicting-outputs
+            )
+          done
+
+      - name: Build Flutter portal bundle
+        if: ${{ inputs.portal_repo != '' && inputs.portal_working_directory != '' }}
+        working-directory: ${{ inputs.portal_working_directory }}
+        shell: bash
+        env:
+          PORTAL_BASE_HREF: ${{ inputs.portal_base_href }}
+          PORTAL_API_BASE: ${{ inputs.portal_api_base }}
+          PORTAL_ROOT_PATH: ${{ inputs.portal_root_path }}
+          PORTAL_KEYCLOAK_ISSUER: ${{ inputs.portal_keycloak_issuer }}
+          PORTAL_KEYCLOAK_CLIENT_ID: ${{ inputs.portal_keycloak_client_id }}
+        run: |
+          set -euo pipefail
+          args=(--base-href="$PORTAL_BASE_HREF" --no-wasm-dry-run)
+          [[ -n "$PORTAL_API_BASE" ]] && args+=(--dart-define="API_BASE=$PORTAL_API_BASE")
+          [[ -n "$PORTAL_ROOT_PATH" ]] && args+=(--dart-define="ROOT_PATH=$PORTAL_ROOT_PATH")
+          [[ -n "$PORTAL_KEYCLOAK_ISSUER" ]] && args+=(--dart-define="KEYCLOAK_ISSUER=$PORTAL_KEYCLOAK_ISSUER")
+          [[ -n "$PORTAL_KEYCLOAK_CLIENT_ID" ]] && args+=(--dart-define="KEYCLOAK_CLIENT_ID=$PORTAL_KEYCLOAK_CLIENT_ID")
+          flutter pub get
+          flutter build web --release "${args[@]}"
+          test -s build/web/index.html
+          test -s build/web/flutter_bootstrap.js
+          test -s build/web/main.dart.js
 
       # ???????????? Java ????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????????
       - name: Set up JDK
@@ -361,7 +453,7 @@ jobs:
             CACHE_ARG="--no-cache"
           fi
 
-          docker build $CACHE_ARG -f Dockerfile \
+          docker build $CACHE_ARG -f "${{ inputs.dockerfile }}" \
             --build-arg BASE_REGISTRY=$BASE_REG \
             --build-arg GITHUB_PACKAGES_USERNAME=${{ github.actor }} \
             --build-arg GITHUB_PACKAGES_TOKEN=${GHCR_TOKEN} \

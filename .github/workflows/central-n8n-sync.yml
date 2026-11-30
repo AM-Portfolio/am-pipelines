@@ -1,0 +1,87 @@
+# Reusable n8n workflow JSON sync (not Helm/image Contabo deploy).
+# Callers: AM-Portfolio/am-n8n-workflows thin wrappers (sync-workflows / deploy-n8n-workflows).
+#
+# Secrets (same names per GitHub Environment on the caller):
+#   N8N_API_URL, N8N_API_KEY
+name: Central n8n workflow sync
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Target n8n environment (dev | preprod | prod)"
+        required: true
+        type: string
+      pack:
+        description: "Pack to import (all | common | support | marketing)"
+        required: false
+        type: string
+        default: "all"
+      workflows_ref:
+        description: "Git ref of am-n8n-workflows (empty = caller SHA / ref)"
+        required: false
+        type: string
+        default: ""
+      workflows_repo:
+        description: "Repo that holds packages/*/workflows JSON (empty = caller repo)"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      N8N_API_URL:
+        required: false
+        description: "n8n base URL for this environment (or use Environment secret via inherit)"
+      N8N_API_KEY:
+        required: false
+        description: "n8n public API key (or use Environment secret via inherit)"
+
+jobs:
+  sync:
+    name: Sync n8n → ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - name: Validate environment
+        run: |
+          case "${{ inputs.environment }}" in
+            dev|preprod|prod) ;;
+            *)
+              echo "::error::environment must be dev|preprod|prod (got '${{ inputs.environment }}')"
+              exit 1
+              ;;
+          esac
+          case "${{ inputs.pack }}" in
+            all|common|support|marketing) ;;
+            *)
+              echo "::error::pack must be all|common|support|marketing (got '${{ inputs.pack }}')"
+              exit 1
+              ;;
+          esac
+
+      # Default: checkout the caller repo (am-n8n-workflows). Optional workflows_repo for cross-repo.
+      - name: Checkout workflow packs
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.workflows_repo != '' && inputs.workflows_repo || github.repository }}
+          ref: ${{ inputs.workflows_ref != '' && inputs.workflows_ref || github.sha }}
+          token: ${{ github.token }}
+
+      - name: Setup PowerShell
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Import workflows
+        env:
+          N8N_API_URL: ${{ secrets.N8N_API_URL }}
+          N8N_API_KEY: ${{ secrets.N8N_API_KEY }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:N8N_API_URL) -or [string]::IsNullOrWhiteSpace($env:N8N_API_KEY)) {
+            Write-Error "Missing N8N_API_URL / N8N_API_KEY for environment '${{ inputs.environment }}'. Set them on the caller repo GitHub Environment."
+            exit 1
+          }
+          Write-Host "Syncing pack=${{ inputs.pack }} → ${{ inputs.environment }} ($($env:N8N_API_URL))"
+          ./scripts/import.ps1 -Target "${{ inputs.environment }}" -Pack "${{ inputs.pack }}"

@@ -84,6 +84,9 @@ def main() -> int:
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                # Cloudflare Bot Fight Mode bans the default urllib user-agent
+                # (Error 1010). Identify as our sync bot instead.
+                "User-Agent": "am-pipelines-mobile-update-sync/1.0 (+https://github.com/AM-Portfolio/am-pipelines)",
             }
             if cf_id and cf_secret:
                 headers["CF-Access-Client-Id"] = cf_id

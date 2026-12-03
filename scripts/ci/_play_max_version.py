@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Print PLAY_MAX versionCode for a Play package (last line PLAY_MAX=N).
+"""Print PLAY_MAX versionCode for a Play package.
 
 Uses PLAY_STORE_SERVICE_ACCOUNT_JSON or GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
 (raw or base64-wrapped Play API service-account JSON).
+
+Env:
+  PACKAGE_NAME — default com.asrax.aminvestment
+  PLAY_CHANNEL / ASC_CHANNEL — optional ``internal``|``production``.
+    When set, only that Play track is considered (sync).
+    When unset, max across all tracks + bundles (dense CI floor).
 """
 from __future__ import annotations
 
@@ -11,12 +17,20 @@ import json
 import os
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 PACKAGE = os.environ.get("PACKAGE_NAME", "com.asrax.aminvestment")
+
+# Play track names for policy sync (Android Publisher API).
+_CHANNEL_TRACK = {
+    "internal": "internal",
+    "production": "production",
+}
+
+# Releases that are live or rolling out (skip draft/halted).
+_ACTIVE_STATUS = {"completed", "inProgress"}
 
 
 def main() -> None:
@@ -35,16 +49,24 @@ def main() -> None:
     ).strip()
     if not raw:
         print("PLAY_MAX=0")
+        print("PLAY_NAME=")
         print("NEXT=1")
         print("warn=no_play_credentials")
         return
+
+    channel = (
+        os.environ.get("PLAY_CHANNEL")
+        or os.environ.get("ASC_CHANNEL")
+        or ""
+    ).strip().lower()
+    track_filter = _CHANNEL_TRACK.get(channel)
 
     try:
         sa = json.loads(raw)
     except json.JSONDecodeError:
         sa = json.loads(base64.b64decode(raw).decode("utf-8"))
 
-    now = int(time.time())
+    now = int(__import__("time").time())
     assertion = jwt.encode(
         {
             "iss": sa["client_email"],
@@ -97,46 +119,76 @@ def main() -> None:
     edit = api("POST", f"/applications/{PACKAGE}/edits", data=b"{}")
     edit_id = edit["id"]
     print(f"edit_id={edit_id}")
+    if track_filter:
+        print(f"play_channel={channel}")
+        print(f"play_track={track_filter}")
 
-    nums: list[int] = []
+    # (versionCode, marketing_name)
+    candidates: list[tuple[int, str]] = []
     try:
         tracks = api("GET", f"/applications/{PACKAGE}/edits/{edit_id}/tracks")
         for track in tracks.get("tracks") or []:
             tname = track.get("track")
+            if track_filter and tname != track_filter:
+                continue
             for rel in track.get("releases") or []:
+                status = (rel.get("status") or "").strip()
+                # When filtering for sync, only active rollouts; CI floor keeps all.
+                if track_filter and status and status not in _ACTIVE_STATUS:
+                    continue
+                name = (rel.get("name") or "").strip()
                 for vc in rel.get("versionCodes") or []:
                     try:
                         n = int(vc)
                     except Exception:
                         continue
-                    nums.append(n)
+                    candidates.append((n, name))
                     print(
                         json.dumps(
                             {
                                 "track": tname,
-                                "status": rel.get("status"),
+                                "status": status,
                                 "versionCode": n,
-                                "name": rel.get("name"),
+                                "name": name,
                             }
                         )
                     )
 
-        bundles = api("GET", f"/applications/{PACKAGE}/edits/{edit_id}/bundles")
-        for b in bundles.get("bundles") or []:
-            try:
-                n = int(b.get("versionCode"))
-            except Exception:
-                continue
-            nums.append(n)
-            print(json.dumps({"bundle": n, "sha1": b.get("sha1")}))
+        # Bundles inflate the dense CI floor only (no track). Skip when syncing a channel.
+        if not track_filter:
+            bundles = api("GET", f"/applications/{PACKAGE}/edits/{edit_id}/bundles")
+            for b in bundles.get("bundles") or []:
+                try:
+                    n = int(b.get("versionCode"))
+                except Exception:
+                    continue
+                candidates.append((n, ""))
+                print(json.dumps({"bundle": n, "sha1": b.get("sha1")}))
     finally:
         try:
             api("DELETE", f"/applications/{PACKAGE}/edits/{edit_id}")
         except SystemExit:
             pass
 
-    play_max = max(nums) if nums else 0
+    if not candidates:
+        print("PLAY_MAX=0")
+        print("PLAY_NAME=")
+        print("NEXT=1")
+        if track_filter:
+            print(f"warn=no_releases_on_track_{track_filter}")
+        return
+
+    play_max, play_name = max(candidates, key=lambda x: x[0])
+    # Prefer marketing name from the winning release; else leave empty for caller.
+    if not play_name:
+        # If another entry shares the max code and has a name, use it.
+        for code, name in candidates:
+            if code == play_max and name:
+                play_name = name
+                break
+
     print(f"PLAY_MAX={play_max}")
+    print(f"PLAY_NAME={play_name}")
     print(f"NEXT={play_max + 1}")
 
 

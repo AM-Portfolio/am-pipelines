@@ -68,6 +68,8 @@ jobs:
           PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
           # Secret override when present; else product default.
           PACKAGE_NAME_SECRET: ${{ secrets.MOBILE_ANDROID_PACKAGE_NAME }}
+          # Track-aware store read (internal → Play Internal testing).
+          PLAY_CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           PACKAGE_NAME="${PACKAGE_NAME_SECRET:-com.asrax.aminvestment}"
@@ -84,9 +86,13 @@ jobs:
             python3 scripts/ci/_play_max_version.py | tee /tmp/play_max.txt
             CODE=$(awk -F= '/^PLAY_MAX=/{print $2}' /tmp/play_max.txt | tail -1)
             CODE=${CODE:-0}
-            NAME="$CODE"
+            NAME=$(awk -F= '/^PLAY_NAME=/{print substr($0,index($0,"=")+1)}' /tmp/play_max.txt | tail -1)
+            NAME=$(echo "$NAME" | tr -d '\r')
+            if [ -z "$NAME" ]; then
+              NAME="$CODE"
+            fi
             if [ "$CODE" = "0" ]; then
-              echo "::error::Play store read returned 0 — refuse sync"
+              echo "::error::Play store read returned 0 — refuse sync (check SA + track ${{ inputs.channel }})"
               exit 1
             fi
           fi
@@ -122,7 +128,11 @@ jobs:
             python3 scripts/ci/_asc_max_version.py | tee /tmp/asc_max.txt
             CODE=$(awk -F= '/^ASC_MAX=/{print $2}' /tmp/asc_max.txt | tail -1)
             CODE=${CODE:-0}
-            NAME="$CODE"
+            NAME=$(awk -F= '/^ASC_NAME=/{print substr($0,index($0,"=")+1)}' /tmp/asc_max.txt | tail -1)
+            NAME=$(echo "$NAME" | tr -d '\r')
+            if [ -z "$NAME" ]; then
+              NAME="$CODE"
+            fi
             if [ "$CODE" = "0" ]; then
               echo "::error::ASC READY read returned 0 — refuse sync"
               exit 1

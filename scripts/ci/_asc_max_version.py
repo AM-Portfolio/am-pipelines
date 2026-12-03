@@ -37,12 +37,14 @@ def main() -> None:
 
     if not key_id or not issuer or not bundle:
         print("ASC_MAX=0")
+        print("ASC_NAME=")
         print("warn=missing_asc_credentials_or_bundle")
         return
 
     if not key_path:
         if not b64:
             print("ASC_MAX=0")
+            print("ASC_NAME=")
             print("warn=missing_asc_key")
             return
         raw = base64.b64decode(b64)
@@ -58,26 +60,44 @@ def main() -> None:
     )
     if code != 200 or not apps.get("data"):
         print("ASC_MAX=0")
+        print("ASC_NAME=")
         print(f"warn=app_lookup_{code}")
         return
     app_id = apps["data"][0]["id"]
 
-    nums: list[int] = []
+    # (CFBundleVersion, marketing versionString when known)
+    candidates: list[tuple[int, str]] = []
     if channel == "internal":
         url = (
             f"https://api.appstoreconnect.apple.com/v1/builds"
             f"?filter[app]={app_id}&sort=-uploadedDate&limit=50"
+            f"&include=preReleaseVersion"
         )
         code, builds = api("GET", url, token)
+        # Map included preReleaseVersion id -> version string
+        pr_names: dict[str, str] = {}
+        for inc in builds.get("included") or [] if code == 200 else []:
+            if (inc.get("type") or "") != "preReleaseVersions":
+                continue
+            pr_names[inc.get("id", "")] = (
+                (inc.get("attributes") or {}).get("version") or ""
+            ).strip()
         for b in (builds.get("data") or []) if code == 200 else []:
             attrs = b.get("attributes") or {}
             state = (attrs.get("processingState") or "").upper()
             if state not in READY_INTERNAL and state != "VALID":
                 continue
             try:
-                nums.append(int(attrs.get("version") or 0))
+                n = int(attrs.get("version") or 0)
             except Exception:
                 continue
+            pr_id = (
+                ((b.get("relationships") or {}).get("preReleaseVersion") or {})
+                .get("data")
+                or {}
+            ).get("id")
+            mkt = pr_names.get(pr_id or "", "")
+            candidates.append((n, mkt))
     else:
         url = (
             f"https://api.appstoreconnect.apple.com/v1/apps/{app_id}/appStoreVersions"
@@ -85,9 +105,11 @@ def main() -> None:
         )
         code, versions = api("GET", url, token)
         for v in (versions.get("data") or []) if code == 200 else []:
-            state = ((v.get("attributes") or {}).get("appStoreState") or "").upper()
+            vattrs = v.get("attributes") or {}
+            state = (vattrs.get("appStoreState") or "").upper()
             if state not in READY_PRODUCTION:
                 continue
+            mkt = (vattrs.get("versionString") or "").strip()
             vid = v["id"]
             bcode, brel = api(
                 "GET",
@@ -99,7 +121,6 @@ def main() -> None:
             data = brel.get("data")
             if not data:
                 continue
-            # included or follow build
             bid = data.get("id")
             if not bid:
                 continue
@@ -111,12 +132,30 @@ def main() -> None:
             if c2 != 200:
                 continue
             try:
-                nums.append(int((build.get("data") or {}).get("attributes", {}).get("version") or 0))
+                n = int(
+                    (build.get("data") or {})
+                    .get("attributes", {})
+                    .get("version")
+                    or 0
+                )
             except Exception:
                 continue
+            candidates.append((n, mkt))
 
-    asc_max = max(nums) if nums else 0
+    if not candidates:
+        print("ASC_MAX=0")
+        print("ASC_NAME=")
+        print("NEXT=1")
+        return
+
+    asc_max, asc_name = max(candidates, key=lambda x: x[0])
+    if not asc_name:
+        for code_n, name in candidates:
+            if code_n == asc_max and name:
+                asc_name = name
+                break
     print(f"ASC_MAX={asc_max}")
+    print(f"ASC_NAME={asc_name}")
     print(f"NEXT={asc_max + 1}")
 
 

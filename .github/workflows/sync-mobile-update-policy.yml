@@ -134,8 +134,13 @@ jobs:
               NAME="$CODE"
             fi
             if [ "$CODE" = "0" ]; then
-              echo "::error::ASC READY read returned 0 — refuse sync"
+              WARN=$(awk -F= '/^warn=/{print substr($0,index($0,"=")+1)}' /tmp/asc_max.txt | tail -1)
+              echo "::error::ASC read returned 0 — refuse sync (warn=${WARN:-none}). Use source=explicit or publish an App Store / TestFlight build."
               exit 1
+            fi
+            SRC_LINE=$(awk -F= '/^ASC_SOURCE=/{print $2}' /tmp/asc_max.txt | tail -1)
+            if [ -n "$SRC_LINE" ]; then
+              echo "::notice::ASC source=${SRC_LINE} version=${NAME} build=${CODE}"
             fi
           fi
           APPLE_ID="${APPLE_APP_ID_SECRET:-}"

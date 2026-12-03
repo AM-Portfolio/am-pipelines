@@ -149,11 +149,15 @@ jobs:
           echo "store_url=$URL" >> "$GITHUB_OUTPUT"
           echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
 
+      # Vault SERVICE_TOKEN differs per env — prefer env-scoped GH secrets.
       - name: PUT android policy
         if: ${{ inputs.platform == 'android' || inputs.platform == 'both' }}
         env:
           POLICY_API_BASES: ${{ steps.bases.outputs.bases }}
           SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          SERVICE_TOKEN_PROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PROD }}
+          SERVICE_TOKEN_PREPROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PREPROD }}
+          SERVICE_TOKEN_DEV: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_DEV }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           PLATFORM: android
@@ -169,6 +173,9 @@ jobs:
         env:
           POLICY_API_BASES: ${{ steps.bases.outputs.bases }}
           SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          SERVICE_TOKEN_PROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PROD }}
+          SERVICE_TOKEN_PREPROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PREPROD }}
+          SERVICE_TOKEN_DEV: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_DEV }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           PLATFORM: ios
@@ -193,6 +200,7 @@ jobs:
             echo "- android package: \`${{ steps.android.outputs.package_name }}\`"
             echo "- ios bundle: \`${{ steps.ios.outputs.bundle_id }}\`"
             echo ""
-            echo "Optional secrets: \`MOBILE_ANDROID_PACKAGE_NAME\`, \`MOBILE_IOS_BUNDLE_ID\`, \`APPLE_APP_ID\`."
-            echo "If PUT failed (user-platform down), re-run this workflow when healthy."
+            echo "Secrets: \`USER_PLATFORM_SERVICE_TOKEN_PROD\` / \`_PREPROD\` / \`_DEV\` (preferred) or \`USER_PLATFORM_SERVICE_TOKEN\` fallback."
+            echo "Optional: \`MOBILE_ANDROID_PACKAGE_NAME\`, \`MOBILE_IOS_BUNDLE_ID\`, \`APPLE_APP_ID\`."
+            echo "If PUT failed (user-platform down / 401 token), re-run when Vault SERVICE_TOKEN matches GH."
           } >> "$GITHUB_STEP_SUMMARY"

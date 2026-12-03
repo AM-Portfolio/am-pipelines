@@ -3,7 +3,9 @@
 
 Env:
   POLICY_API_BASES — comma-separated bases (e.g. https://am.asrax.in)
-  SERVICE_TOKEN — bearer for PUT
+  SERVICE_TOKEN — default bearer for PUT (fallback)
+  SERVICE_TOKEN_PROD / SERVICE_TOKEN_PREPROD / SERVICE_TOKEN_DEV —
+      optional per-env tokens (Vault SERVICE_TOKEN differs by env)
   PLATFORM — android|ios
   CHANNEL — production|internal
   VERSION_NAME, VERSION_CODE
@@ -26,13 +28,28 @@ def _truthy(v: str | None) -> bool:
     return (v or "").strip().lower() in {"1", "true", "yes", "y"}
 
 
+def _token_for_base(base: str, default: str) -> str:
+    """Pick Vault-matching token for this API host."""
+    host = base.lower()
+    prod = (os.environ.get("SERVICE_TOKEN_PROD") or "").strip()
+    preprod = (os.environ.get("SERVICE_TOKEN_PREPROD") or "").strip()
+    dig = (os.environ.get("SERVICE_TOKEN_DEV") or "").strip()
+    if "am-preprod." in host or "preprod" in host:
+        return preprod or default
+    if "am-dev." in host or host.endswith("//localhost") or ":8" in host:
+        return dig or default
+    if "am.asrax.in" in host:
+        return prod or default
+    return default
+
+
 def main() -> int:
     bases = [
         b.strip().rstrip("/")
         for b in (os.environ.get("POLICY_API_BASES") or "").split(",")
         if b.strip()
     ]
-    token = (os.environ.get("SERVICE_TOKEN") or "").strip()
+    default_token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     platform = (os.environ.get("PLATFORM") or "").strip()
     channel = (os.environ.get("CHANNEL") or "").strip()
     version_name = (os.environ.get("VERSION_NAME") or "").strip()
@@ -53,9 +70,22 @@ def main() -> int:
     if not store_url:
         print("::error::STORE_URL required", file=sys.stderr)
         return 2
-    if not dry_run and not token:
-        print("::error::SERVICE_TOKEN required unless DRY_RUN", file=sys.stderr)
-        return 2
+    if not dry_run:
+        has_any = default_token or any(
+            (os.environ.get(k) or "").strip()
+            for k in (
+                "SERVICE_TOKEN_PROD",
+                "SERVICE_TOKEN_PREPROD",
+                "SERVICE_TOKEN_DEV",
+            )
+        )
+        if not has_any:
+            print(
+                "::error::SERVICE_TOKEN (or per-env SERVICE_TOKEN_*) required "
+                "unless DRY_RUN",
+                file=sys.stderr,
+            )
+            return 2
 
     body = {
         "platform": platform,
@@ -77,6 +107,14 @@ def main() -> int:
     succeeded = 0
     failed = 0
     for base in bases:
+        token = _token_for_base(base, default_token)
+        if not token:
+            print(
+                f"::error::No SERVICE_TOKEN for base {base}",
+                file=sys.stderr,
+            )
+            failed += 1
+            continue
         url = f"{base}/v1/user-platform/mobile/update-policy/latest"
         last_err = ""
         last_code = 0

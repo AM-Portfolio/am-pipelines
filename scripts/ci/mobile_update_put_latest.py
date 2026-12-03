@@ -74,10 +74,12 @@ def main() -> int:
     cf_id = (os.environ.get("CF_ACCESS_CLIENT_ID") or "").strip()
     cf_secret = (os.environ.get("CF_ACCESS_CLIENT_SECRET") or "").strip()
 
-    failed = False
+    succeeded = 0
+    failed = 0
     for base in bases:
         url = f"{base}/v1/user-platform/mobile/update-policy/latest"
         last_err = ""
+        last_code = 0
         ok = False
         for attempt in range(1, retries + 1):
             headers = {
@@ -101,7 +103,14 @@ def main() -> int:
                     ok = True
                     break
             except urllib.error.HTTPError as e:
+                last_code = e.code
                 last_err = e.read().decode()
+                # Endpoint not deployed yet on this env — skip without retry storm.
+                if e.code == 404:
+                    print(
+                        f"::warning::PUT {url} -> 404 (route missing; skipping base)"
+                    )
+                    break
                 print(
                     f"::warning::PUT {url} attempt {attempt}/{retries} -> {e.code}: {last_err[:300]}"
                 )
@@ -111,11 +120,24 @@ def main() -> int:
                     f"::warning::PUT {url} attempt {attempt}/{retries} failed: {last_err}"
                 )
             time.sleep(min(2 ** attempt, 20))
-        if not ok:
+        if ok:
+            succeeded += 1
+        elif last_code == 404:
+            print(f"::notice::Skipped undeployed base {base}")
+        else:
             print(f"::error::PUT failed for {url}: {last_err}", file=sys.stderr)
-            failed = True
+            failed += 1
 
-    return 1 if failed else 0
+    if succeeded == 0:
+        print("::error::No POLICY_API_BASES accepted the PUT", file=sys.stderr)
+        return 1
+    if failed:
+        print(
+            f"::warning::Partial success: {succeeded} ok, {failed} failed",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""PUT latest mobile update policy to user-platform (monotonic bot write).
+
+Env:
+  POLICY_API_BASES — comma-separated bases (e.g. https://am.asrax.in)
+  SERVICE_TOKEN — bearer for PUT
+  PLATFORM — android|ios
+  CHANNEL — production|internal
+  VERSION_NAME, VERSION_CODE
+  STORE_URL — required non-empty
+  DRY_RUN — 1/true to skip write
+  CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET — optional Cloudflare Access
+  PUT_RETRIES — default 3
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def _truthy(v: str | None) -> bool:
+    return (v or "").strip().lower() in {"1", "true", "yes", "y"}
+
+
+def main() -> int:
+    bases = [
+        b.strip().rstrip("/")
+        for b in (os.environ.get("POLICY_API_BASES") or "").split(",")
+        if b.strip()
+    ]
+    token = (os.environ.get("SERVICE_TOKEN") or "").strip()
+    platform = (os.environ.get("PLATFORM") or "").strip()
+    channel = (os.environ.get("CHANNEL") or "").strip()
+    version_name = (os.environ.get("VERSION_NAME") or "").strip()
+    version_code = (os.environ.get("VERSION_CODE") or "").strip()
+    store_url = (os.environ.get("STORE_URL") or "").strip()
+    dry_run = _truthy(os.environ.get("DRY_RUN"))
+    retries = int(os.environ.get("PUT_RETRIES") or "3")
+
+    if not bases:
+        print("::error::POLICY_API_BASES required", file=sys.stderr)
+        return 2
+    if not platform or not channel:
+        print("::error::PLATFORM and CHANNEL required", file=sys.stderr)
+        return 2
+    if not version_name or not version_code.isdigit():
+        print("::error::VERSION_NAME and numeric VERSION_CODE required", file=sys.stderr)
+        return 2
+    if not store_url:
+        print("::error::STORE_URL required", file=sys.stderr)
+        return 2
+    if not dry_run and not token:
+        print("::error::SERVICE_TOKEN required unless DRY_RUN", file=sys.stderr)
+        return 2
+
+    body = {
+        "platform": platform,
+        "channel": channel,
+        "latest_version": version_name,
+        "latest_build": int(version_code),
+        "store_url": store_url,
+    }
+    payload = json.dumps(body).encode()
+    print(f"payload={json.dumps(body)}")
+
+    if dry_run:
+        print(f"DRY_RUN=1 would PUT to: {bases}")
+        return 0
+
+    cf_id = (os.environ.get("CF_ACCESS_CLIENT_ID") or "").strip()
+    cf_secret = (os.environ.get("CF_ACCESS_CLIENT_SECRET") or "").strip()
+
+    failed = False
+    for base in bases:
+        url = f"{base}/v1/user-platform/mobile/update-policy/latest"
+        last_err = ""
+        ok = False
+        for attempt in range(1, retries + 1):
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+            if cf_id and cf_secret:
+                headers["CF-Access-Client-Id"] = cf_id
+                headers["CF-Access-Client-Secret"] = cf_secret
+            req = urllib.request.Request(
+                url, data=payload, method="PUT", headers=headers
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    raw = resp.read().decode()
+                    print(f"PUT {url} -> {resp.status} {raw[:500]}")
+                    ok = True
+                    break
+            except urllib.error.HTTPError as e:
+                last_err = e.read().decode()
+                print(
+                    f"::warning::PUT {url} attempt {attempt}/{retries} -> {e.code}: {last_err[:300]}"
+                )
+            except Exception as e:  # noqa: BLE001
+                last_err = str(e)
+                print(
+                    f"::warning::PUT {url} attempt {attempt}/{retries} failed: {last_err}"
+                )
+            time.sleep(min(2 ** attempt, 20))
+        if not ok:
+            print(f"::error::PUT failed for {url}: {last_err}", file=sys.stderr)
+            failed = True
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

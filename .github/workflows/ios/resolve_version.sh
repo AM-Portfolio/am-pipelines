@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Resolve marketing version + CFBundleVersion from pubspec + run_number.
-# Cwd: Flutter app. Env: RUN_NUMBER, VERSION_CODE_OFFSET, BUNDLE_ID, AM_ENV. Writes GITHUB_OUTPUT + summary.
+# Resolve marketing version + CFBundleVersion: dense max(pubspec+offset, ASC)+1.
+# Cwd: Flutter app. Env: VERSION_CODE_OFFSET, BUNDLE_ID, AM_ENV, optional ASC_* for max.
+# RUN_NUMBER is metadata only (not added into the store build).
 set -euo pipefail
 RAW=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//')
 RAW=${RAW//$'\r'/}
@@ -12,7 +13,24 @@ fi
 if [ -z "$NAME" ]; then NAME="0.0.0"; fi
 RUN_NUMBER="${RUN_NUMBER:-${GITHUB_RUN_NUMBER:-0}}"
 VERSION_CODE_OFFSET="${VERSION_CODE_OFFSET:-0}"
-CODE=$(( BUILD + RUN_NUMBER + VERSION_CODE_OFFSET ))
+FLOOR=$(( BUILD + VERSION_CODE_OFFSET ))
+
+ASC_MAX=0
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PIPELINES_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+if [ -n "${APP_STORE_CONNECT_API_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_API_ISSUER_ID:-}" ] && [ -n "${BUNDLE_ID:-}" ]; then
+  if python3 "$PIPELINES_ROOT/scripts/ci/_asc_max_version.py" | tee /tmp/asc_max.txt; then
+    ASC_MAX=$(awk -F= '/^ASC_MAX=/{print $2}' /tmp/asc_max.txt | tail -1)
+    ASC_MAX=${ASC_MAX:-0}
+  fi
+fi
+
+if [ "$FLOOR" -ge "$ASC_MAX" ]; then
+  CODE=$(( FLOOR + 1 ))
+else
+  CODE=$(( ASC_MAX + 1 ))
+fi
+
 echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
 echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
 SHORT_SHA="${GITHUB_SHA:0:7}"
@@ -25,11 +43,12 @@ TS_UTC="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
   echo "| Marketing version | \`${NAME}\` |"
   echo "| Build number (CFBundleVersion) | \`${CODE}\` |"
   echo "| pubspec | \`${RAW}\` |"
-  echo "| Run number | \`${RUN_NUMBER}\` |"
+  echo "| ASC max (READY) | \`${ASC_MAX}\` |"
+  echo "| Run number (metadata) | \`${RUN_NUMBER}\` |"
   echo "| Build number offset | \`${VERSION_CODE_OFFSET}\` |"
   echo "| SHA | \`${SHORT_SHA}\` |"
   echo "| Bundle ID | \`${BUNDLE_ID:-}\` |"
   echo "| AM_ENV | \`${AM_ENV:-}\` |"
   echo "| Resolved at (UTC) | \`${TS_UTC}\` |"
 } >> "$GITHUB_STEP_SUMMARY"
-echo "::notice::iOS version ${NAME} (${CODE}) run=${RUN_NUMBER} offset=${VERSION_CODE_OFFSET} sha=${SHORT_SHA} env=${AM_ENV:-} @ ${TS_UTC}"
+echo "::notice::iOS version ${NAME} (${CODE}) asc_max=${ASC_MAX} run=${RUN_NUMBER} offset=${VERSION_CODE_OFFSET} sha=${SHORT_SHA} env=${AM_ENV:-} @ ${TS_UTC}"

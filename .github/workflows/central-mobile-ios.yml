@@ -227,6 +227,7 @@ jobs:
           sparse-checkout: |
             .github/workflows/ios
             .github/actions
+            scripts/ci
           sparse-checkout-cone-mode: false
 
       - name: Set up Flutter
@@ -273,6 +274,10 @@ jobs:
           BUNDLE_ID: ${{ inputs.bundle_id }}
           AM_ENV: ${{ inputs.am_env }}
           VERSION_CODE_OFFSET: ${{ inputs.version_code_offset }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          ASC_CHANNEL: ${{ inputs.am_env == 'prod' && 'production' || 'internal' }}
         run: bash ${{ github.workspace }}/_am_pipelines/.github/workflows/ios/resolve_version.sh
 
       - name: Build iOS IPA
@@ -381,6 +386,31 @@ jobs:
           UPLOAD_STATUS: ${{ steps.upload.outputs.upload_status }}
         run: python3 _am_pipelines/.github/workflows/ios/testflight_wait_assign.py
 
+      - name: Checkout am-pipelines scripts for policy PUT
+        uses: actions/checkout@v4
+        with:
+          repository: AM-Portfolio/am-pipelines
+          ref: main
+          path: _am_pipelines_scripts
+          sparse-checkout: |
+            scripts/ci
+          sparse-checkout-cone-mode: false
+
+      - name: PUT mobile update policy (internal, explicit)
+        continue-on-error: true
+        env:
+          POLICY_API_BASES: https://am-preprod.asrax.in,https://am-dev.asrax.in
+          SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PLATFORM: ios
+          CHANNEL: internal
+          VERSION_NAME: ${{ needs.ios-build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.ios-build.outputs.version_code }}
+          STORE_URL: https://apps.apple.com/app/id${{ secrets.APPLE_APP_ID }}
+          DRY_RUN: "false"
+        run: python3 _am_pipelines_scripts/scripts/ci/mobile_update_put_latest.py
+
   ios-prod:
     name: iOS -> App Store
     needs: [ios-build, ios-internal]
@@ -473,3 +503,28 @@ jobs:
           VERSION_CODE: ${{ needs.ios-build.outputs.version_code }}
           VERSION_NAME: ${{ needs.ios-build.outputs.version_name }}
         run: python3 _am_pipelines/.github/workflows/ios/appstore_submit.py
+
+      - name: Checkout am-pipelines scripts for policy PUT
+        uses: actions/checkout@v4
+        with:
+          repository: AM-Portfolio/am-pipelines
+          ref: main
+          path: _am_pipelines_scripts
+          sparse-checkout: |
+            scripts/ci
+          sparse-checkout-cone-mode: false
+
+      - name: PUT mobile update policy (production, explicit)
+        continue-on-error: true
+        env:
+          POLICY_API_BASES: https://am.asrax.in
+          SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PLATFORM: ios
+          CHANNEL: production
+          VERSION_NAME: ${{ needs.ios-build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.ios-build.outputs.version_code }}
+          STORE_URL: https://apps.apple.com/app/id${{ secrets.APPLE_APP_ID }}
+          DRY_RUN: "false"
+        run: python3 _am_pipelines_scripts/scripts/ci/mobile_update_put_latest.py

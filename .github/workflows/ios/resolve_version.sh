@@ -19,9 +19,16 @@ ASC_MAX=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINES_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 if [ -n "${APP_STORE_CONNECT_API_KEY_ID:-}" ] && [ -n "${APP_STORE_CONNECT_API_ISSUER_ID:-}" ] && [ -n "${BUNDLE_ID:-}" ]; then
-  if python3 "$PIPELINES_ROOT/scripts/ci/_asc_max_version.py" | tee /tmp/asc_max.txt; then
-    ASC_MAX=$(awk -F= '/^ASC_MAX=/{print $2}' /tmp/asc_max.txt | tail -1)
-    ASC_MAX=${ASC_MAX:-0}
+  # Next CFBundleVersion must be higher than every build already on ASC,
+  # including TestFlight. The production channel only sees the live App Store build.
+  if ! ASC_CHANNEL=upload python3 "$PIPELINES_ROOT/scripts/ci/_asc_max_version.py" | tee /tmp/asc_max.txt; then
+    echo "::error::Could not read the highest App Store Connect build number"
+    exit 1
+  fi
+  ASC_MAX=$(awk -F= '/^ASC_MAX=/{print $2}' /tmp/asc_max.txt | tail -1)
+  if ! [[ "${ASC_MAX}" =~ ^[0-9]+$ ]]; then
+    echo "::error::App Store Connect build lookup returned no numeric ASC_MAX"
+    exit 1
   fi
 fi
 
@@ -43,7 +50,7 @@ TS_UTC="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
   echo "| Marketing version | \`${NAME}\` |"
   echo "| Build number (CFBundleVersion) | \`${CODE}\` |"
   echo "| pubspec | \`${RAW}\` |"
-  echo "| ASC max (READY) | \`${ASC_MAX}\` |"
+  echo "| ASC max (uploaded) | \`${ASC_MAX}\` |"
   echo "| Run number (metadata) | \`${RUN_NUMBER}\` |"
   echo "| Build number offset | \`${VERSION_CODE_OFFSET}\` |"
   echo "| SHA | \`${SHORT_SHA}\` |"

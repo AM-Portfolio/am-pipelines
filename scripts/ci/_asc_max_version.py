@@ -5,8 +5,11 @@ Env:
   APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID
   APP_STORE_CONNECT_API_KEY_BASE64 (or KEY_PATH to .p8)
   BUNDLE_ID
-  ASC_CHANNEL — production|internal (default production)
+  ASC_CHANNEL — production|internal|upload (default production)
+    upload: highest CFBundleVersion already on App Store Connect, including
+    TestFlight builds. Use this when choosing the next upload number.
 """
+
 from __future__ import annotations
 
 import base64
@@ -35,9 +38,66 @@ PENDING_PRODUCTION = {
 READY_INTERNAL = {"VALID", "READY_FOR_BETA_SUBMISSION", "READY_FOR_DISTRIBUTION"}
 
 
-def _collect_testflight(
-    token: str, app_id: str
-) -> list[tuple[int, str]]:
+def _paged_builds(token: str, app_id: str) -> tuple[int, list[dict], list[dict]]:
+    """Return every build page. A failed page is an error, not an empty list."""
+    url = (
+        f"https://api.appstoreconnect.apple.com/v1/builds"
+        f"?filter[app]={app_id}&sort=-uploadedDate&limit=200"
+        f"&include=preReleaseVersion"
+    )
+    rows: list[dict] = []
+    included: list[dict] = []
+    seen = 0
+    while url:
+        seen += 1
+        if seen > 20:
+            return 500, [], []
+        code, builds = api("GET", url, token)
+        if code != 200:
+            return code, [], []
+        rows.extend(builds.get("data") or [])
+        included.extend(builds.get("included") or [])
+        url = ((builds.get("links") or {}).get("next") or "").strip()
+    return 200, rows, included
+
+
+def _collect_uploaded_versions(token: str, app_id: str) -> list[tuple[int, str]] | None:
+    """Every CFBundleVersion already accepted by App Store Connect.
+
+    Apple rejects a reused build number even when that build is still processing
+    or was later marked invalid, so this list is not limited to READY builds.
+    """
+    code, rows, included = _paged_builds(token, app_id)
+    if code != 200:
+        print(f"warn=builds_lookup_{code}")
+        return None
+    pr_names: dict[str, str] = {}
+    for inc in included:
+        if (inc.get("type") or "") != "preReleaseVersions":
+            continue
+        pr_names[inc.get("id", "")] = (
+            (inc.get("attributes") or {}).get("version") or ""
+        ).strip()
+    candidates: list[tuple[int, str]] = []
+    for build in rows:
+        attrs = build.get("attributes") or {}
+        try:
+            n = int(attrs.get("version") or 0)
+        except Exception:
+            continue
+        if n <= 0:
+            continue
+        pr_id = (
+            ((build.get("relationships") or {}).get("preReleaseVersion") or {}).get(
+                "data"
+            )
+            or {}
+        ).get("id")
+        candidates.append((n, pr_names.get(pr_id or "", "")))
+    return candidates
+
+
+def _collect_testflight(token: str, app_id: str) -> list[tuple[int, str]]:
     url = (
         f"https://api.appstoreconnect.apple.com/v1/builds"
         f"?filter[app]={app_id}&sort=-uploadedDate&limit=50"
@@ -62,8 +122,7 @@ def _collect_testflight(
         except Exception:
             continue
         pr_id = (
-            ((b.get("relationships") or {}).get("preReleaseVersion") or {})
-            .get("data")
+            ((b.get("relationships") or {}).get("preReleaseVersion") or {}).get("data")
             or {}
         ).get("id")
         mkt = pr_names.get(pr_id or "", "")
@@ -71,9 +130,7 @@ def _collect_testflight(
     return candidates
 
 
-def _build_for_version(
-    token: str, version_id: str
-) -> tuple[int, str] | None:
+def _build_for_version(token: str, version_id: str) -> tuple[int, str] | None:
     bcode, brel = api(
         "GET",
         f"https://api.appstoreconnect.apple.com/v1/appStoreVersions/{version_id}/build",
@@ -95,9 +152,7 @@ def _build_for_version(
     if c2 != 200:
         return None
     try:
-        n = int(
-            (build.get("data") or {}).get("attributes", {}).get("version") or 0
-        )
+        n = int((build.get("data") or {}).get("attributes", {}).get("version") or 0)
     except Exception:
         return None
     if n <= 0:
@@ -156,6 +211,8 @@ def main() -> None:
         print("ASC_MAX=0")
         print("ASC_NAME=")
         print("warn=missing_asc_credentials_or_bundle")
+        if channel == "upload":
+            raise SystemExit(1)
         return
 
     if not key_path:
@@ -163,6 +220,8 @@ def main() -> None:
             print("ASC_MAX=0")
             print("ASC_NAME=")
             print("warn=missing_asc_key")
+            if channel == "upload":
+                raise SystemExit(1)
             return
         raw = base64.b64decode(b64)
         tmp = tempfile.NamedTemporaryFile(suffix=".p8", delete=False)
@@ -172,19 +231,27 @@ def main() -> None:
 
     token = mint_jwt(key_id, issuer, Path(key_path))
     q = f"filter[bundleId]={bundle}&limit=1"
-    code, apps = api(
-        "GET", f"https://api.appstoreconnect.apple.com/v1/apps?{q}", token
-    )
+    code, apps = api("GET", f"https://api.appstoreconnect.apple.com/v1/apps?{q}", token)
     if code != 200 or not apps.get("data"):
         print("ASC_MAX=0")
         print("ASC_NAME=")
         print(f"warn=app_lookup_{code}")
+        if channel == "upload":
+            raise SystemExit(1)
         return
     app_id = apps["data"][0]["id"]
 
     candidates: list[tuple[int, str]] = []
     source = "app_store"
-    if channel == "internal":
+    if channel == "upload":
+        uploaded = _collect_uploaded_versions(token, app_id)
+        if uploaded is None:
+            print("ASC_MAX=0")
+            print("ASC_NAME=")
+            raise SystemExit(1)
+        candidates = uploaded
+        source = "upload"
+    elif channel == "internal":
         candidates = _collect_testflight(token, app_id)
         source = "testflight"
     else:

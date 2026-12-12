@@ -23,6 +23,12 @@ def main() -> int:
     version_name = os.environ.get("VERSION_NAME", "")
     group_filter = (os.environ.get("BETA_GROUP_NAME") or "").strip()
     upload_status = os.environ.get("UPLOAD_STATUS", "")
+    if upload_status == "already_on_asc":
+        print(
+            f"::error::Build {version_code} was already on App Store Connect; this run did not upload a new IPA",
+            file=sys.stderr,
+        )
+        return 1
     p8 = p8_path_for_key(key_id)
     if not p8.is_file():
         print(f"::error::Missing API key file {p8}", file=sys.stderr)

@@ -68,7 +68,16 @@ if echo "$OUT" | grep -qiE 'already been used|DUPLICATE|must be higher than the 
       echo ""
     } >> "$GITHUB_STEP_SUMMARY"
   else
-    echo "::notice::Build ${VERSION_CODE} already on ASC — continuing to wait/assign"
+    echo "::error::Build ${VERSION_CODE} is already on App Store Connect. This IPA was not uploaded."
+    {
+      echo ""
+      echo "### Binary upload"
+      echo ""
+      echo "ASC rejected \`${VERSION_NAME}\` (\`${VERSION_CODE}\`) because that build number is already used."
+      echo "The TestFlight build already there is the earlier upload, not this run."
+      echo ""
+    } >> "$GITHUB_STEP_SUMMARY"
+    exit 1
   fi
   exit 0
 fi

@@ -261,7 +261,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for package in am_common am_design_system; do
+          for package in am_common am_design_system am_auth_ui; do
             (
               cd "../am-modern-ui/${package}"
               flutter pub get

@@ -63,6 +63,14 @@ on:
         required: false
         type: string
         default: ""
+      portal_flutter_version:
+        required: false
+        type: string
+        default: ""
+        description: >-
+          Optional exact Flutter version for the portal build (e.g. 3.44.0).
+          Empty = latest stable. Pin it when a new stable breaks dependency
+          resolution in the shared am-modern-ui packages.
       portal_keycloak_issuer:
         required: false
         type: string
@@ -246,6 +254,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ inputs.portal_flutter_version }}
           cache: true
 
       - name: Link portal design system for local path dependencies

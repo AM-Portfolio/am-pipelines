@@ -69,7 +69,8 @@ on:
         default: ""
         description: >-
           Optional exact Flutter version for the portal build (e.g. 3.44.0).
-          Empty = latest stable. Pin it when a new stable breaks dependency
+          Empty = read .flutter-version from portal_repo (shared pin), else
+          latest stable. Pin it when a new stable breaks dependency
           resolution in the shared am-modern-ui packages.
       portal_keycloak_issuer:
         required: false
@@ -249,12 +250,31 @@ jobs:
           path: am-modern-ui
           token: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_TOKEN }}
 
+      - name: Resolve Flutter version for portal build
+        if: ${{ inputs.portal_repo != '' }}
+        id: portal_flutter
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.portal_flutter_version }}
+        run: |
+          set -euo pipefail
+          # Precedence: explicit input > <portal_repo>/.flutter-version (shared source of truth) > stable.
+          version="${INPUT_VERSION:-}"
+          if [[ -z "$version" && -f "$GITHUB_WORKSPACE/am-modern-ui/.flutter-version" ]]; then
+            version="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/am-modern-ui/.flutter-version")"
+          fi
+          if [[ -z "$version" ]]; then
+            echo "::warning::No Flutter version pinned (input portal_flutter_version or am-modern-ui/.flutter-version); falling back to the stable channel, which can break pub resolution."
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Flutter version: ${version:-stable (unpinned)}"
+
       - name: Setup Flutter for portal build
         if: ${{ inputs.portal_repo != '' }}
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: ${{ inputs.portal_flutter_version }}
+          flutter-version: ${{ steps.portal_flutter.outputs.version }}
           cache: true
 
       - name: Link portal design system for local path dependencies

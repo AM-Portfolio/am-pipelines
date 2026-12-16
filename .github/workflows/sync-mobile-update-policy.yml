@@ -1,0 +1,211 @@
+# Manual (and CI-callable) sync of latest_* into am-user-platform Postgres.
+# Never writes Helm mode / message / min override.
+#
+# Dispatch UI is intentionally small. Package / bundle / App Store id come from
+# repo secrets when set, otherwise Asrax defaults.
+name: Sync mobile update policy
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: production → am.asrax.in · internal → preprod + am-dev
+        required: true
+        type: choice
+        options: [internal, production]
+        default: internal
+      platform:
+        description: Platforms to sync
+        required: true
+        type: choice
+        options: [both, android, ios]
+        default: both
+      source:
+        description: store = Play/ASC · explicit = fill version fields below
+        required: true
+        type: choice
+        options: [store, explicit]
+        default: store
+      dry_run:
+        description: Log only (no PUT)
+        required: false
+        type: boolean
+        default: true
+      version_name:
+        description: Explicit only — marketing version (e.g. 2.0.3)
+        required: false
+        type: string
+        default: ""
+      version_code:
+        description: Explicit only — build / versionCode
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout am-pipelines
+        uses: actions/checkout@v4
+
+      - name: Resolve API bases
+        id: bases
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.channel }}" = "production" ]; then
+            echo "bases=https://am.asrax.in" >> "$GITHUB_OUTPUT"
+          else
+            echo "bases=https://am-preprod.asrax.in,https://am-dev.asrax.in" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve android version
+        id: android
+        if: ${{ inputs.platform == 'android' || inputs.platform == 'both' }}
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          # Secret override when present; else product default.
+          PACKAGE_NAME_SECRET: ${{ secrets.MOBILE_ANDROID_PACKAGE_NAME }}
+          # Track-aware store read (internal → Play Internal testing).
+          PLAY_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          PACKAGE_NAME="${PACKAGE_NAME_SECRET:-com.asrax.aminvestment}"
+          export PACKAGE_NAME
+          SRC="${{ inputs.source }}"
+          if [ "$SRC" = "explicit" ]; then
+            NAME="${{ inputs.version_name }}"
+            CODE="${{ inputs.version_code }}"
+            if [ -z "$NAME" ] || [ -z "$CODE" ]; then
+              echo "::error::version_name and version_code required for source=explicit"
+              exit 1
+            fi
+          else
+            python3 scripts/ci/_play_max_version.py | tee /tmp/play_max.txt
+            CODE=$(awk -F= '/^PLAY_MAX=/{print $2}' /tmp/play_max.txt | tail -1)
+            CODE=${CODE:-0}
+            NAME=$(awk -F= '/^PLAY_NAME=/{print substr($0,index($0,"=")+1)}' /tmp/play_max.txt | tail -1)
+            NAME=$(echo "$NAME" | tr -d '\r')
+            if [ -z "$NAME" ]; then
+              NAME="$CODE"
+            fi
+            if [ "$CODE" = "0" ]; then
+              echo "::error::Play store read returned 0 — refuse sync (check SA + track ${{ inputs.channel }})"
+              exit 1
+            fi
+          fi
+          URL="https://play.google.com/store/apps/details?id=${PACKAGE_NAME}"
+          echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "store_url=$URL" >> "$GITHUB_OUTPUT"
+          echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve ios version
+        id: ios
+        if: ${{ inputs.platform == 'ios' || inputs.platform == 'both' }}
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          BUNDLE_ID_SECRET: ${{ secrets.MOBILE_IOS_BUNDLE_ID }}
+          APPLE_APP_ID_SECRET: ${{ secrets.APPLE_APP_ID }}
+          ASC_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          BUNDLE_ID="${BUNDLE_ID_SECRET:-com.asrax.aminvestment}"
+          export BUNDLE_ID
+          SRC="${{ inputs.source }}"
+          if [ "$SRC" = "explicit" ]; then
+            NAME="${{ inputs.version_name }}"
+            CODE="${{ inputs.version_code }}"
+            if [ -z "$NAME" ] || [ -z "$CODE" ]; then
+              echo "::error::version_name and version_code required for source=explicit"
+              exit 1
+            fi
+          else
+            python3 scripts/ci/_asc_max_version.py | tee /tmp/asc_max.txt
+            CODE=$(awk -F= '/^ASC_MAX=/{print $2}' /tmp/asc_max.txt | tail -1)
+            CODE=${CODE:-0}
+            NAME=$(awk -F= '/^ASC_NAME=/{print substr($0,index($0,"=")+1)}' /tmp/asc_max.txt | tail -1)
+            NAME=$(echo "$NAME" | tr -d '\r')
+            if [ -z "$NAME" ]; then
+              NAME="$CODE"
+            fi
+            if [ "$CODE" = "0" ]; then
+              WARN=$(awk -F= '/^warn=/{print substr($0,index($0,"=")+1)}' /tmp/asc_max.txt | tail -1)
+              echo "::error::ASC read returned 0 — refuse sync (warn=${WARN:-none}). Use source=explicit or publish an App Store / TestFlight build."
+              exit 1
+            fi
+            SRC_LINE=$(awk -F= '/^ASC_SOURCE=/{print $2}' /tmp/asc_max.txt | tail -1)
+            if [ -n "$SRC_LINE" ]; then
+              echo "::notice::ASC source=${SRC_LINE} version=${NAME} build=${CODE}"
+            fi
+          fi
+          APPLE_ID="${APPLE_APP_ID_SECRET:-}"
+          if [ -z "$APPLE_ID" ]; then
+            echo "::error::Set repo secret APPLE_APP_ID for iOS store_url"
+            exit 1
+          fi
+          URL="https://apps.apple.com/app/id${APPLE_ID}"
+          echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "store_url=$URL" >> "$GITHUB_OUTPUT"
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+
+      # Vault SERVICE_TOKEN differs per env — prefer env-scoped GH secrets.
+      - name: PUT android policy
+        if: ${{ inputs.platform == 'android' || inputs.platform == 'both' }}
+        env:
+          POLICY_API_BASES: ${{ steps.bases.outputs.bases }}
+          SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          SERVICE_TOKEN_PROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PROD }}
+          SERVICE_TOKEN_PREPROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PREPROD }}
+          SERVICE_TOKEN_DEV: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_DEV }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PLATFORM: android
+          CHANNEL: ${{ inputs.channel }}
+          VERSION_NAME: ${{ steps.android.outputs.version_name }}
+          VERSION_CODE: ${{ steps.android.outputs.version_code }}
+          STORE_URL: ${{ steps.android.outputs.store_url }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 scripts/ci/mobile_update_put_latest.py
+
+      - name: PUT ios policy
+        if: ${{ inputs.platform == 'ios' || inputs.platform == 'both' }}
+        env:
+          POLICY_API_BASES: ${{ steps.bases.outputs.bases }}
+          SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          SERVICE_TOKEN_PROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PROD }}
+          SERVICE_TOKEN_PREPROD: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_PREPROD }}
+          SERVICE_TOKEN_DEV: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN_DEV }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PLATFORM: ios
+          CHANNEL: ${{ inputs.channel }}
+          VERSION_NAME: ${{ steps.ios.outputs.version_name }}
+          VERSION_CODE: ${{ steps.ios.outputs.version_code }}
+          STORE_URL: ${{ steps.ios.outputs.store_url }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 scripts/ci/mobile_update_put_latest.py
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Sync mobile update policy"
+            echo ""
+            echo "- channel: \`${{ inputs.channel }}\`"
+            echo "- platform: \`${{ inputs.platform }}\`"
+            echo "- source: \`${{ inputs.source }}\`"
+            echo "- dry_run: \`${{ inputs.dry_run }}\`"
+            echo "- bases: \`${{ steps.bases.outputs.bases }}\`"
+            echo "- android package: \`${{ steps.android.outputs.package_name }}\`"
+            echo "- ios bundle: \`${{ steps.ios.outputs.bundle_id }}\`"
+            echo ""
+            echo "Secrets: \`USER_PLATFORM_SERVICE_TOKEN_PROD\` / \`_PREPROD\` / \`_DEV\` (preferred) or \`USER_PLATFORM_SERVICE_TOKEN\` fallback."
+            echo "Optional: \`MOBILE_ANDROID_PACKAGE_NAME\`, \`MOBILE_IOS_BUNDLE_ID\`, \`APPLE_APP_ID\`."
+            echo "If PUT failed (user-platform down / 401 token), re-run when Vault SERVICE_TOKEN matches GH."
+          } >> "$GITHUB_STEP_SUMMARY"

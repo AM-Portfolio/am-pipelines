@@ -46,11 +46,6 @@ on:
         type: string
         default: "main"
         description: "Ref of portal_repo to checkout"
-      portal_flutter_version:
-        required: false
-        type: string
-        default: ""
-        description: "Flutter SDK version for the portal build. Empty = read .flutter-version from portal_repo, else stable."
       portal_working_directory:
         required: false
         type: string
@@ -68,6 +63,15 @@ on:
         required: false
         type: string
         default: ""
+      portal_flutter_version:
+        required: false
+        type: string
+        default: ""
+        description: >-
+          Optional exact Flutter version for the portal build (e.g. 3.44.0).
+          Empty = read .flutter-version from portal_repo (shared pin), else
+          latest stable. Pin it when a new stable breaks dependency
+          resolution in the shared am-modern-ui packages.
       portal_keycloak_issuer:
         required: false
         type: string
@@ -740,6 +744,7 @@ jobs:
           INPUT_ENVIRONMENT: ${{ matrix.env }}
           INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
           INPUT_IMAGE_REPOSITORY: ${{ steps.tag.outputs.repository_path }}
+          WAIT_PROMOTE_SECONDS: "900"
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
           GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.GOOGLE_ANDROID_CLIENT_ID }}

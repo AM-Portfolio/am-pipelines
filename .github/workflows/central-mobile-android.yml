@@ -225,7 +225,8 @@ jobs:
           fi
           OFFSET=${{ inputs.version_code_offset }}
           RUN_NUMBER=${{ github.run_number }}
-          CODE=$(( BUILD + RUN_NUMBER + OFFSET ))
+          # Dense +1 over max(pubspec+offset, Play). Do not add run_number into the store code.
+          FLOOR=$(( BUILD + OFFSET ))
 
           PLAY_MAX=0
           if [ -n "${PLAY_STORE_SERVICE_ACCOUNT_JSON:-}" ] && [ -n "${PACKAGE_NAME:-}" ]; then
@@ -235,13 +236,15 @@ jobs:
           else
             echo "Skipping Play max query (no SA JSON or package_name)"
           fi
-          if [ "$CODE" -le "$PLAY_MAX" ]; then
-            CODE=$((PLAY_MAX + 1))
+          if [ "$FLOOR" -ge "$PLAY_MAX" ]; then
+            CODE=$(( FLOOR + 1 ))
+          else
+            CODE=$(( PLAY_MAX + 1 ))
           fi
 
           echo "version_name=$NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "Resolved versionName=$NAME versionCode=$CODE (pubspec_build=$BUILD run_number=$RUN_NUMBER offset=$OFFSET play_max=$PLAY_MAX)"
+          echo "Resolved versionName=$NAME versionCode=$CODE (pubspec_build=$BUILD offset=$OFFSET play_max=$PLAY_MAX run_number=$RUN_NUMBER metadata_only)"
 
       - name: Build Android APK (debug)
         if: ${{ inputs.artifact_type == 'apk' && inputs.build_mode == 'debug' }}
@@ -401,6 +404,21 @@ jobs:
           EXPECTED_VERSION_CODE: ${{ needs.android-build.outputs.version_code }}
         run: python3 am-pipelines-repo/scripts/ci/_play_upload_bundle.py
 
+      - name: PUT mobile update policy (internal, explicit)
+        continue-on-error: true
+        env:
+          POLICY_API_BASES: https://am-preprod.asrax.in,https://am-dev.asrax.in
+          SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PLATFORM: android
+          CHANNEL: internal
+          VERSION_NAME: ${{ needs.android-build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.android-build.outputs.version_code }}
+          STORE_URL: https://play.google.com/store/apps/details?id=${{ inputs.package_name }}
+          DRY_RUN: "false"
+        run: python3 am-pipelines-repo/scripts/ci/mobile_update_put_latest.py
+
   # ============================================================
   # PROD - Play Production (main only; after Internal)
   # ============================================================
@@ -473,3 +491,18 @@ jobs:
           TRACK: production
           EXPECTED_VERSION_CODE: ${{ needs.android-build.outputs.version_code }}
         run: python3 am-pipelines-repo/scripts/ci/_play_upload_bundle.py
+
+      - name: PUT mobile update policy (production, explicit)
+        continue-on-error: true
+        env:
+          POLICY_API_BASES: https://am.asrax.in
+          SERVICE_TOKEN: ${{ secrets.USER_PLATFORM_SERVICE_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PLATFORM: android
+          CHANNEL: production
+          VERSION_NAME: ${{ needs.android-build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.android-build.outputs.version_code }}
+          STORE_URL: https://play.google.com/store/apps/details?id=${{ inputs.package_name }}
+          DRY_RUN: "false"
+        run: python3 am-pipelines-repo/scripts/ci/mobile_update_put_latest.py

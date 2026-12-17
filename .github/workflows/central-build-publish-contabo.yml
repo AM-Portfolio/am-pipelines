@@ -666,7 +666,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && '["dev","preprod","prod"]') || '["dev"]') }}
+        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && '["dev","prod"]') || '["dev"]') }}
     runs-on: ubuntu-latest
     environment: ${{ matrix.env }}
     permissions:
@@ -854,8 +854,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No dr — spt.yaml has no DR QA target
-        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) && '["dev","preprod","prod"]' || '["dev"]') }}
+        # No preprod (handled by auto-sync-preprod + spt-after-auto-sync) and no dr
+        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) && '["dev","prod"]' || '["dev"]') }}
     uses: AM-Portfolio/am-qa-agents/.github/workflows/spt-after-deploy.yml@main
     with:
       service: ${{ inputs.image_name }}

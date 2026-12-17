@@ -666,7 +666,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && inputs.include_dr && '["dev","preprod","prod","dr"]') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && '["dev","preprod","prod"]') || '["dev","preprod"]') }}
+        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && '["dev","preprod","prod"]') || '["dev"]') }}
     runs-on: ubuntu-latest
     environment: ${{ matrix.env }}
     permissions:
@@ -766,6 +766,83 @@ jobs:
             am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
           fi
 
+  contabo-approve-dr:
+    name: Contabo Argo → dr (approve)
+    needs: [build, vulnerability-scan, misconfig-scan, security-scan]
+    if: |
+      always() &&
+      inputs.image_name != '' &&
+      inputs.include_dr &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref_name == 'main' || github.ref_name == 'master') &&
+      needs.build.result == 'success' &&
+      (needs.vulnerability-scan.result == 'success' || needs.vulnerability-scan.result == 'skipped') &&
+      (needs.misconfig-scan.result == 'success' || needs.misconfig-scan.result == 'skipped') &&
+      (needs.security-scan.result == 'success' || needs.security-scan.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: dr
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout am-pipelines scripts
+        uses: actions/checkout@v4
+        with:
+          repository: AM-Portfolio/am-pipelines
+          path: am-pipelines-repo
+          ref: ${{ inputs.pipelines_ref }}
+          token: ${{ github.token }}
+
+      - name: Resolve image tag
+        id: tag
+        env:
+          TAG_FROM_BUILD: ${{ needs.build.outputs.image_tag }}
+          REPO_PATH_FROM_BUILD: ${{ needs.build.outputs.image_repository_path }}
+          IMAGE_REPO_FULL: ${{ needs.build.outputs.image_repository }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_FROM_BUILD:-}"
+          if [[ -z "$TAG" ]]; then
+            echo "::error::No image tag from build"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          REPO_PATH="${REPO_PATH_FROM_BUILD:-}"
+          if [[ -z "$REPO_PATH" && -n "${IMAGE_REPO_FULL:-}" ]]; then
+            REPO_PATH="${IMAGE_REPO_FULL#ghcr.io/}"
+            REPO_PATH="${REPO_PATH#*/}"
+          fi
+          echo "repository_path=${REPO_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Contabo promote + wait (dr)
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: ${{ inputs.image_name }}
+          INPUT_ENVIRONMENT: dr
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+          INPUT_IMAGE_REPOSITORY: ${{ steps.tag.outputs.repository_path }}
+          WAIT_PROMOTE_SECONDS: "900"
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+          GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.GOOGLE_ANDROID_CLIENT_ID }}
+          GROWTHBOOK_CLIENT_KEY: ${{ secrets.GROWTHBOOK_CLIENT_KEY }}
+        run: |
+          set -euo pipefail
+          chmod +x am-pipelines-repo/scripts/ci/argo-api-lib.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
+          am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh
+          EXTRA=""
+          if [ -n "${GOOGLE_WEB_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleWebClientId=${GOOGLE_WEB_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GOOGLE_IOS_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleIosClientId=${GOOGLE_IOS_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GOOGLE_ANDROID_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleAndroidClientId=${GOOGLE_ANDROID_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GROWTHBOOK_CLIENT_KEY:-}" ]; then EXTRA="${EXTRA}appConfig.growthbook.clientKey=${GROWTHBOOK_CLIENT_KEY}"$'\n'; fi
+          if [ -n "${EXTRA}" ]; then
+            export INPUT_EXTRA_HELM_PARAMS="${EXTRA}"
+            am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
+          fi
+
   # Thin glue only — SPT logic lives in am-qa-agents spt-after-deploy.yml (easy to delete).
   # Matrix correlation: Contabo→dev fail ⇒ SPT for that env Skipped; other envs still run.
   spt-after-deploy:
@@ -778,7 +855,7 @@ jobs:
       fail-fast: false
       matrix:
         # No dr — spt.yaml has no DR QA target
-        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) && '["dev","preprod","prod"]' || '["dev","preprod"]') }}
+        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) && '["dev","preprod","prod"]' || '["dev"]') }}
     uses: AM-Portfolio/am-qa-agents/.github/workflows/spt-after-deploy.yml@main
     with:
       service: ${{ inputs.image_name }}

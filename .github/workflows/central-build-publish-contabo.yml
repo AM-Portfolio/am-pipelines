@@ -1117,6 +1117,7 @@ jobs:
               data=payload,
               headers={
                   "Content-Type": "application/json",
+                  "User-Agent": "AM-CI-Webhook/1.0",
                   "X-AM-Signature": f"sha256={sig}",
               },
               method="POST",
@@ -1175,6 +1176,7 @@ jobs:
               data=payload,
               headers={
                   "Content-Type": "application/json",
+                  "User-Agent": "AM-CI-Webhook/1.0",
                   "X-AM-Signature": f"sha256={sig}",
               },
               method="POST",

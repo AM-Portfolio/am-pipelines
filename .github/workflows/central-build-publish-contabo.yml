@@ -41,6 +41,11 @@ on:
         type: boolean
         default: false
         description: "Opt-in: notify am-dev-agent on main/master/develop CI failure (requires human approval)"
+      dev_agent_webhook_url:
+        required: false
+        type: string
+        default: "https://am-dev.asrax.in/api/v1/dev-agent/webhooks/github-failure"
+        description: "Override am-dev-agent github-failure webhook URL"
       portal_repo:
         required: false
         type: string
@@ -155,6 +160,8 @@ on:
         required: false
       # Alias used by some callers (am-market); mapped to gateway token below
       SPT_CI_API_KEY:
+        required: false
+      DEV_AGENT_WEBHOOK_SECRET:
         required: false
     outputs:
       image_tag:
@@ -1078,7 +1085,7 @@ jobs:
     steps:
       - name: Enqueue failed main/master/develop run in am-dev-agent
         env:
-          DEV_AGENT_WEBHOOK_URL: ${{ vars.DEV_AGENT_WEBHOOK_URL || 'https://am-dev.asrax.in/api/v1/dev-agent/webhooks/github-failure' }}
+          DEV_AGENT_WEBHOOK_URL: ${{ inputs.dev_agent_webhook_url }}
           DEV_AGENT_WEBHOOK_SECRET: ${{ secrets.DEV_AGENT_WEBHOOK_SECRET }}
           TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
           REPO_NAME: ${{ github.event.repository.name }}

@@ -642,10 +642,8 @@ jobs:
           chmod +x am-pipelines-repo/scripts/ci/argo-roll-image-and-wait.sh
           am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
 
-  contabo-approve:
-    name: Contabo Argo → ${{ matrix.env }} (approve)
-    # Removed auto-sync-preprod from needs so it runs in parallel
-    # Regression guard (notification #67): workflow_dispatch on main MUST enable Approve.
+  contabo-dev:
+    name: Contabo Argo → dev (approve)
     needs: [build, vulnerability-scan, misconfig-scan, security-scan]
     if: |
       always() &&
@@ -663,25 +661,17 @@ jobs:
         startsWith(github.head_ref || github.ref_name, 'fix/') ||
         startsWith(github.head_ref || github.ref_name, 'hotfix/')
       )
-    strategy:
-      fail-fast: false
-      matrix:
-        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && inputs.include_dr && '["dev","preprod","prod","dr"]') || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master') && '["dev","preprod","prod"]') || '["dev","preprod"]') }}
     runs-on: ubuntu-latest
-    environment: ${{ matrix.env }}
+    environment: dev
     permissions:
       contents: read
     steps:
-      # am-pipelines is public: use github.token only. A stale AM_GITHUB_PAT
-      # (truthy but invalid) overrides || github.token and breaks checkout on
-      # public callers (e.g. am-portfolio) with "terminal prompts disabled".
       - name: Checkout am-pipelines scripts
         uses: actions/checkout@v4
         with:
           repository: AM-Portfolio/am-pipelines
           path: am-pipelines-repo
           ref: ${{ inputs.pipelines_ref }}
-          # Public am-pipelines: prefer github.token so a stale AM_GITHUB_PAT cannot break checkout.
           token: ${{ github.token }}
 
       - name: Resolve image tag
@@ -693,12 +683,8 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${TAG_FROM_BUILD:-}"
-          if [[ -z "$TAG" ]]; then
-            echo "::error::No image tag from build"
-            exit 1
-          fi
+          if [[ -z "$TAG" ]]; then echo "::error::No image tag from build"; exit 1; fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          # Prefer explicit repository_path; else strip ghcr.io/<owner>/ from full ref.
           REPO_PATH="${REPO_PATH_FROM_BUILD:-}"
           if [[ -z "$REPO_PATH" && -n "${IMAGE_REPO_FULL:-}" ]]; then
             REPO_PATH="${IMAGE_REPO_FULL#ghcr.io/}"
@@ -706,16 +692,14 @@ jobs:
           fi
           echo "repository_path=${REPO_PATH}" >> "$GITHUB_OUTPUT"
 
-      - name: Contabo pin then sync (dev/preprod)
-        if: matrix.env == 'dev' || matrix.env == 'preprod'
+      - name: Contabo pin then sync (dev)
         env:
           GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
           ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
           ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
           INPUT_SERVICE_NAME: ${{ inputs.image_name }}
-          INPUT_ENVIRONMENT: ${{ matrix.env }}
+          INPUT_ENVIRONMENT: dev
           INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
-          # Nested GHCR path for roll fallback (stale flat image / helm param).
           INPUT_IMAGE_REPOSITORY: ${{ steps.tag.outputs.repository_path }}
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
@@ -732,16 +716,134 @@ jobs:
           chmod +x am-pipelines-repo/scripts/ci/argo-api-lib.sh
           chmod +x am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
           chmod +x am-pipelines-repo/scripts/ci/argo-roll-image-and-wait.sh
-          # Pin first (gitops SoT), sync second; roll fallback if stale helm param.
           am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
-      - name: Contabo promote + wait (prod / dr)
-        if: matrix.env == 'prod' || matrix.env == 'dr'
+
+  contabo-preprod:
+    name: Contabo Argo → preprod (approve)
+    needs: [build, vulnerability-scan, misconfig-scan, security-scan]
+    if: |
+      always() &&
+      inputs.image_name != '' &&
+      (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
+      needs.build.result == 'success' &&
+      (needs.vulnerability-scan.result == 'success' || needs.vulnerability-scan.result == 'skipped') &&
+      (needs.misconfig-scan.result == 'success' || needs.misconfig-scan.result == 'skipped') &&
+      (needs.security-scan.result == 'success' || needs.security-scan.result == 'skipped') &&
+      (
+        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) ||
+        (github.head_ref || github.ref_name) == 'develop' ||
+        startsWith(github.head_ref || github.ref_name, 'feature/') ||
+        startsWith(github.head_ref || github.ref_name, 'feat/') ||
+        startsWith(github.head_ref || github.ref_name, 'fix/') ||
+        startsWith(github.head_ref || github.ref_name, 'hotfix/')
+      )
+    runs-on: ubuntu-latest
+    environment: preprod
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout am-pipelines scripts
+        uses: actions/checkout@v4
+        with:
+          repository: AM-Portfolio/am-pipelines
+          path: am-pipelines-repo
+          ref: ${{ inputs.pipelines_ref }}
+          token: ${{ github.token }}
+
+      - name: Resolve image tag
+        id: tag
+        env:
+          TAG_FROM_BUILD: ${{ needs.build.outputs.image_tag }}
+          REPO_PATH_FROM_BUILD: ${{ needs.build.outputs.image_repository_path }}
+          IMAGE_REPO_FULL: ${{ needs.build.outputs.image_repository }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_FROM_BUILD:-}"
+          if [[ -z "$TAG" ]]; then echo "::error::No image tag from build"; exit 1; fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          REPO_PATH="${REPO_PATH_FROM_BUILD:-}"
+          if [[ -z "$REPO_PATH" && -n "${IMAGE_REPO_FULL:-}" ]]; then
+            REPO_PATH="${IMAGE_REPO_FULL#ghcr.io/}"
+            REPO_PATH="${REPO_PATH#*/}"
+          fi
+          echo "repository_path=${REPO_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Contabo pin then sync (preprod)
         env:
           GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
           ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
           ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
           INPUT_SERVICE_NAME: ${{ inputs.image_name }}
-          INPUT_ENVIRONMENT: ${{ matrix.env }}
+          INPUT_ENVIRONMENT: preprod
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+          INPUT_IMAGE_REPOSITORY: ${{ steps.tag.outputs.repository_path }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+          GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.GOOGLE_ANDROID_CLIENT_ID }}
+          GROWTHBOOK_CLIENT_KEY: ${{ secrets.GROWTHBOOK_CLIENT_KEY }}
+        run: |
+          set -euo pipefail
+          EXTRA=""
+          if [ -n "${GOOGLE_WEB_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleWebClientId=${GOOGLE_WEB_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GOOGLE_IOS_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleIosClientId=${GOOGLE_IOS_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GOOGLE_ANDROID_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleAndroidClientId=${GOOGLE_ANDROID_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GROWTHBOOK_CLIENT_KEY:-}" ]; then EXTRA="${EXTRA}appConfig.growthbook.clientKey=${GROWTHBOOK_CLIENT_KEY}"$'\n'; fi
+          export INPUT_EXTRA_HELM_PARAMS="${EXTRA}"
+          chmod +x am-pipelines-repo/scripts/ci/argo-api-lib.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-roll-image-and-wait.sh
+          am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
+
+  contabo-prod:
+    name: Contabo Argo → prod (approve)
+    needs: [build, vulnerability-scan, misconfig-scan, security-scan]
+    if: |
+      always() &&
+      inputs.image_name != '' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref_name == 'main' || github.ref_name == 'master') &&
+      needs.build.result == 'success' &&
+      (needs.vulnerability-scan.result == 'success' || needs.vulnerability-scan.result == 'skipped') &&
+      (needs.misconfig-scan.result == 'success' || needs.misconfig-scan.result == 'skipped') &&
+      (needs.security-scan.result == 'success' || needs.security-scan.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout am-pipelines scripts
+        uses: actions/checkout@v4
+        with:
+          repository: AM-Portfolio/am-pipelines
+          path: am-pipelines-repo
+          ref: ${{ inputs.pipelines_ref }}
+          token: ${{ github.token }}
+
+      - name: Resolve image tag
+        id: tag
+        env:
+          TAG_FROM_BUILD: ${{ needs.build.outputs.image_tag }}
+          REPO_PATH_FROM_BUILD: ${{ needs.build.outputs.image_repository_path }}
+          IMAGE_REPO_FULL: ${{ needs.build.outputs.image_repository }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_FROM_BUILD:-}"
+          if [[ -z "$TAG" ]]; then echo "::error::No image tag from build"; exit 1; fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          REPO_PATH="${REPO_PATH_FROM_BUILD:-}"
+          if [[ -z "$REPO_PATH" && -n "${IMAGE_REPO_FULL:-}" ]]; then
+            REPO_PATH="${IMAGE_REPO_FULL#ghcr.io/}"
+            REPO_PATH="${REPO_PATH#*/}"
+          fi
+          echo "repository_path=${REPO_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Contabo promote + wait (prod)
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: ${{ inputs.image_name }}
+          INPUT_ENVIRONMENT: prod
           INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
           INPUT_IMAGE_REPOSITORY: ${{ steps.tag.outputs.repository_path }}
           WAIT_PROMOTE_SECONDS: "900"
@@ -755,7 +857,6 @@ jobs:
           chmod +x am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh
           chmod +x am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
           am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh
-          # SPA config (Google / GrowthBook) — pin path does not set these; inject after promote.
           EXTRA=""
           if [ -n "${GOOGLE_WEB_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleWebClientId=${GOOGLE_WEB_CLIENT_ID}"$'\n'; fi
           if [ -n "${GOOGLE_IOS_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleIosClientId=${GOOGLE_IOS_CLIENT_ID}"$'\n'; fi
@@ -766,23 +867,133 @@ jobs:
             am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
           fi
 
-  # Thin glue only — SPT logic lives in am-qa-agents spt-after-deploy.yml (easy to delete).
-  # Matrix correlation: Contabo→dev fail ⇒ SPT for that env Skipped; other envs still run.
-  spt-after-deploy:
-    name: SPT after Contabo → ${{ matrix.env }}
-    needs: [contabo-approve]
-    # always() so one Contabo env failure does not skip SPT for other successful envs.
-    # Skip entirely when Contabo Approve did not run (skipped/cancelled).
-    if: ${{ always() && inputs.enable_commit_spt == true && needs.contabo-approve.result != 'skipped' && needs.contabo-approve.result != 'cancelled' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Only dev and prod — never preprod or dr
-        env: ${{ fromJSON(((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) && '["dev","prod"]' || '["dev"]') }}
+  contabo-dr:
+    name: Contabo Argo → dr (approve)
+    needs: [build, vulnerability-scan, misconfig-scan, security-scan]
+    if: |
+      always() &&
+      inputs.image_name != '' &&
+      inputs.include_dr &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref_name == 'main' || github.ref_name == 'master') &&
+      needs.build.result == 'success' &&
+      (needs.vulnerability-scan.result == 'success' || needs.vulnerability-scan.result == 'skipped') &&
+      (needs.misconfig-scan.result == 'success' || needs.misconfig-scan.result == 'skipped') &&
+      (needs.security-scan.result == 'success' || needs.security-scan.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: dr
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout am-pipelines scripts
+        uses: actions/checkout@v4
+        with:
+          repository: AM-Portfolio/am-pipelines
+          path: am-pipelines-repo
+          ref: ${{ inputs.pipelines_ref }}
+          token: ${{ github.token }}
+
+      - name: Resolve image tag
+        id: tag
+        env:
+          TAG_FROM_BUILD: ${{ needs.build.outputs.image_tag }}
+          REPO_PATH_FROM_BUILD: ${{ needs.build.outputs.image_repository_path }}
+          IMAGE_REPO_FULL: ${{ needs.build.outputs.image_repository }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_FROM_BUILD:-}"
+          if [[ -z "$TAG" ]]; then echo "::error::No image tag from build"; exit 1; fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          REPO_PATH="${REPO_PATH_FROM_BUILD:-}"
+          if [[ -z "$REPO_PATH" && -n "${IMAGE_REPO_FULL:-}" ]]; then
+            REPO_PATH="${IMAGE_REPO_FULL#ghcr.io/}"
+            REPO_PATH="${REPO_PATH#*/}"
+          fi
+          echo "repository_path=${REPO_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Contabo promote + wait (dr)
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: ${{ inputs.image_name }}
+          INPUT_ENVIRONMENT: dr
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+          INPUT_IMAGE_REPOSITORY: ${{ steps.tag.outputs.repository_path }}
+          WAIT_PROMOTE_SECONDS: "900"
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+          GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.GOOGLE_ANDROID_CLIENT_ID }}
+          GROWTHBOOK_CLIENT_KEY: ${{ secrets.GROWTHBOOK_CLIENT_KEY }}
+        run: |
+          set -euo pipefail
+          chmod +x am-pipelines-repo/scripts/ci/argo-api-lib.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh
+          chmod +x am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
+          am-pipelines-repo/scripts/ci/argo-promote-and-wait.sh
+          EXTRA=""
+          if [ -n "${GOOGLE_WEB_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleWebClientId=${GOOGLE_WEB_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GOOGLE_IOS_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleIosClientId=${GOOGLE_IOS_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GOOGLE_ANDROID_CLIENT_ID:-}" ]; then EXTRA="${EXTRA}appConfig.googleAndroidClientId=${GOOGLE_ANDROID_CLIENT_ID}"$'\n'; fi
+          if [ -n "${GROWTHBOOK_CLIENT_KEY:-}" ]; then EXTRA="${EXTRA}appConfig.growthbook.clientKey=${GROWTHBOOK_CLIENT_KEY}"$'\n'; fi
+          if [ -n "${EXTRA}" ]; then
+            export INPUT_EXTRA_HELM_PARAMS="${EXTRA}"
+            am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
+          fi
+
+  qa-health-dev:
+    name: QA Agents health → dev
+    needs: [contabo-dev]
+    if: ${{ inputs.enable_commit_spt == true && needs.contabo-dev.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check QA Agents /health (dev)
+        run: |
+          set -euo pipefail
+          curl -sf --retry 3 --retry-delay 5 "https://am-dev.asrax.in/qa/health" | grep -q '"ok"' || curl -sf "https://am-dev.asrax.in/qa/health"
+          echo "QA Agents dev is healthy"
+
+  spt-dev:
+    name: SPT after Contabo → dev
+    needs: [contabo-dev, qa-health-dev]
+    if: ${{ inputs.enable_commit_spt == true && needs.contabo-dev.result == 'success' && needs.qa-health-dev.result == 'success' }}
     uses: AM-Portfolio/am-qa-agents/.github/workflows/spt-after-deploy.yml@main
     with:
       service: ${{ inputs.image_name }}
-      environment: ${{ matrix.env }}
+      environment: dev
+      git_ref: ${{ github.ref_name }}
+      git_sha: ${{ github.sha }}
+      committer_email: ${{ github.event.head_commit.author.email || github.event.pusher.email || '' }}
+      committer_name: ${{ github.event.head_commit.author.name || github.actor || '' }}
+      repo: ${{ github.repository }}
+      github_run_id: ${{ github.run_id }}
+      github_run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      github_workflow: ${{ github.workflow }}
+      github_event_name: ${{ github.event_name }}
+      commit_message: ${{ github.event.head_commit.message || '' }}
+    secrets:
+      QA_AGENT_GATEWAY_TOKEN: ${{ secrets.QA_AGENT_GATEWAY_TOKEN || secrets.SPT_CI_API_KEY }}
+
+  qa-health-prod:
+    name: QA Agents health → prod
+    needs: [contabo-prod]
+    if: ${{ inputs.enable_commit_spt == true && needs.contabo-prod.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check QA Agents /health (prod)
+        run: |
+          set -euo pipefail
+          curl -sf --retry 3 --retry-delay 5 "https://am.asrax.in/qa/health" | grep -q '"ok"' || curl -sf "https://am.asrax.in/qa/health"
+          echo "QA Agents prod is healthy"
+
+  spt-prod:
+    name: SPT after Contabo → prod
+    needs: [contabo-prod, qa-health-prod]
+    if: ${{ inputs.enable_commit_spt == true && needs.contabo-prod.result == 'success' && needs.qa-health-prod.result == 'success' }}
+    uses: AM-Portfolio/am-qa-agents/.github/workflows/spt-after-deploy.yml@main
+    with:
+      service: ${{ inputs.image_name }}
+      environment: prod
       git_ref: ${{ github.ref_name }}
       git_sha: ${{ github.sha }}
       committer_email: ${{ github.event.head_commit.author.email || github.event.pusher.email || '' }}

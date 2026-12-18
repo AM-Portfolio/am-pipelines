@@ -36,6 +36,11 @@ on:
         type: string
         default: "Dockerfile"
         description: "Dockerfile path relative to the build working directory"
+      enable_dev_agent_on_failure:
+        required: false
+        type: boolean
+        default: false
+        description: "Opt-in: notify am-dev-agent on main/master/develop CI failure (requires human approval)"
       portal_repo:
         required: false
         type: string
@@ -1054,4 +1059,59 @@ jobs:
       commit_message: ${{ github.event.head_commit.message || '' }}
     secrets:
       QA_AGENT_GATEWAY_TOKEN: ${{ secrets.QA_AGENT_GATEWAY_TOKEN || secrets.SPT_CI_API_KEY }}
+
+  notify-dev-agent:
+    name: Notify AM Dev Agent (P0/P1 on failure)
+    needs: [security-scan, misconfig-scan, build, vulnerability-scan, auto-sync-preprod, contabo-approve]
+    if: |
+      failure() &&
+      inputs.enable_dev_agent_on_failure == true && (
+        github.ref_name == 'main' ||
+        github.ref_name == 'master' ||
+        github.ref_name == 'develop' ||
+        github.base_ref == 'main' ||
+        github.base_ref == 'master' ||
+        github.base_ref == 'develop'
+      )
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Enqueue failed main/master/develop run in am-dev-agent
+        env:
+          DEV_AGENT_WEBHOOK_URL: ${{ vars.DEV_AGENT_WEBHOOK_URL || 'https://am-dev.asrax.in/api/v1/dev-agent/webhooks/github-failure' }}
+          DEV_AGENT_WEBHOOK_SECRET: ${{ secrets.DEV_AGENT_WEBHOOK_SECRET }}
+          TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEV_AGENT_WEBHOOK_SECRET:-}" ]]; then
+            echo "DEV_AGENT_WEBHOOK_SECRET not set; skipping dev-agent notification"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import hashlib, hmac, json, os, urllib.request
+          payload = json.dumps({
+              "repo": os.environ["REPO_NAME"],
+              "branch": os.environ["TARGET_BRANCH"],
+              "sha": os.environ["GITHUB_SHA"],
+              "url": os.environ["RUN_URL"],
+          }).encode("utf-8")
+          sig = hmac.new(
+              os.environ["DEV_AGENT_WEBHOOK_SECRET"].encode("utf-8"),
+              payload,
+              hashlib.sha256,
+          ).hexdigest()
+          req = urllib.request.Request(
+              os.environ["DEV_AGENT_WEBHOOK_URL"],
+              data=payload,
+              headers={
+                  "Content-Type": "application/json",
+                  "X-AM-Signature": f"sha256={sig}",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print("dev-agent status:", resp.status, resp.read().decode("utf-8", "replace"))
+          PY
 

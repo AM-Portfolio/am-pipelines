@@ -21,7 +21,7 @@ if [[ "$PIN_TAG" != "$TAG" ]]; then
   exit 1
 fi
 
-APP_JSON="$(argo_get_app "$APP")"
+APP_JSON="$(argo_api GET "/api/v1/applications/${APP}")"
 LIVE_CHECK=$(python3 - "$APP_JSON" "$TAG" <<'PY'
 import json, sys
 app = json.loads(sys.argv[1])

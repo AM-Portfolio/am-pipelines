@@ -10,7 +10,7 @@ SVC="${INPUT_SERVICE_NAME:?INPUT_SERVICE_NAME required}"
 ENV="${INPUT_ENVIRONMENT:?INPUT_ENVIRONMENT required}"
 TAG="${INPUT_IMAGE_TAG:?INPUT_IMAGE_TAG required}"
 
-APP="$(argo_app_name "$SVC" "$ENV")"
+APP="${SVC}-${ENV}"
 argo_select_env "$ENV"
 
 PIN_RAW=$(gh api "repos/AM-Portfolio/am-gitops/contents/${ENV}/image-tags/${SVC}.yaml" \

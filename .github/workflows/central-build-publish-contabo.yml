@@ -642,6 +642,18 @@ jobs:
           chmod +x am-pipelines-repo/scripts/ci/argo-roll-image-and-wait.sh
           am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
 
+      - name: Verify deployed image tag (preprod)
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: ${{ inputs.image_name }}
+          INPUT_ENVIRONMENT: preprod
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          chmod +x am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
+          am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
+
   contabo-dev:
     name: Contabo Argo → dev (approve)
     needs: [build, vulnerability-scan, misconfig-scan, security-scan]
@@ -717,6 +729,18 @@ jobs:
           chmod +x am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
           chmod +x am-pipelines-repo/scripts/ci/argo-roll-image-and-wait.sh
           am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
+
+      - name: Verify deployed image tag (dev)
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: ${{ inputs.image_name }}
+          INPUT_ENVIRONMENT: dev
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          chmod +x am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
+          am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
 
   contabo-preprod:
     name: Contabo Argo → preprod (approve)
@@ -794,6 +818,18 @@ jobs:
           chmod +x am-pipelines-repo/scripts/ci/argo-roll-image-and-wait.sh
           am-pipelines-repo/scripts/ci/argo-pin-then-sync.sh
 
+      - name: Verify deployed image tag (preprod)
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: ${{ inputs.image_name }}
+          INPUT_ENVIRONMENT: preprod
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          chmod +x am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
+          am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
+
   contabo-prod:
     name: Contabo Argo → prod (approve)
     needs: [build, vulnerability-scan, misconfig-scan, security-scan]
@@ -866,6 +902,18 @@ jobs:
             export INPUT_EXTRA_HELM_PARAMS="${EXTRA}"
             am-pipelines-repo/scripts/ci/argo-inject-helm-params.sh
           fi
+
+      - name: Verify deployed image tag (prod)
+        env:
+          GH_TOKEN: ${{ secrets.AM_GITHUB_PAT || secrets.GITHUB_PAT || secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN || github.token }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+          INPUT_SERVICE_NAME: ${{ inputs.image_name }}
+          INPUT_ENVIRONMENT: prod
+          INPUT_IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          chmod +x am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
+          am-pipelines-repo/scripts/ci/verify-deployed-image-tag.sh
 
   contabo-dr:
     name: Contabo Argo → dr (approve)

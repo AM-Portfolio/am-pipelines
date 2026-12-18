@@ -1069,7 +1069,7 @@ jobs:
 
   notify-dev-agent:
     name: Notify AM Dev Agent (P0/P1 on failure)
-    needs: [security-scan, misconfig-scan, build, vulnerability-scan, auto-sync-preprod, contabo-approve]
+    needs: [security-scan, misconfig-scan, build, vulnerability-scan, auto-sync-preprod, contabo-dev, contabo-preprod, contabo-prod, contabo-dr]
     if: |
       failure() &&
       inputs.enable_dev_agent_on_failure == true && (

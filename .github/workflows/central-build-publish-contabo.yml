@@ -767,11 +767,7 @@ jobs:
       (needs.security-scan.result == 'success' || needs.security-scan.result == 'skipped') &&
       (
         ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'master')) ||
-        (github.head_ref || github.ref_name) == 'develop' ||
-        startsWith(github.head_ref || github.ref_name, 'feature/') ||
-        startsWith(github.head_ref || github.ref_name, 'feat/') ||
-        startsWith(github.head_ref || github.ref_name, 'fix/') ||
-        startsWith(github.head_ref || github.ref_name, 'hotfix/')
+        (github.head_ref || github.ref_name) == 'develop'
       )
     runs-on: ubuntu-latest
     environment: preprod

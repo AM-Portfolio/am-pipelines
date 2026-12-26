@@ -1,0 +1,23 @@
+{{- with .Values.persistence }}
+{{- if and .enabled (not .existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "universal-chart.fullname" $ }}-data
+  labels:
+    {{- include "universal-chart.labels" $ | nindent 4 }}
+  annotations:
+    # The files outlive the release: neither helm uninstall nor Argo pruning deletes them.
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+    - {{ .accessMode | default "ReadWriteOnce" }}
+  {{- with .storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ required "persistence.size is needed" .size }}
+{{- end }}
+{{- end }}

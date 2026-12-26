@@ -53,6 +53,19 @@ env: {}
 extraVolumes: []
 extraVolumeMounts: []
 
+# Optional disk that survives pod restarts and new versions. It is kept when the release is uninstalled.
+# A ReadWriteOnce disk needs replicaCount 1 and deploymentStrategy.type Recreate.
+persistence:
+  enabled: false
+  mountPath: ""
+  size: ""
+  storageClass: ""     # empty: the cluster's default
+  accessMode: ReadWriteOnce
+  existingClaim: ""    # use this claim instead of making one
+
+# Optional Deployment strategy, for example {type: Recreate}. Empty: Kubernetes' own RollingUpdate.
+deploymentStrategy: {}
+
 # Optional pod template annotations (e.g. prometheus.io/scrape for am-observability)
 podAnnotations: {}
 

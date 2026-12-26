@@ -6,6 +6,10 @@ metadata:
     {{- include "universal-chart.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- with .Values.deploymentStrategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "universal-chart.selectorLabels" . | nindent 6 }}
@@ -204,6 +208,10 @@ spec:
               mountPath: {{ .Values.configMap.mountPath }}
               subPath: {{ .Values.configMap.subPath | default "" }}
             {{- end }}
+            {{- if and .Values.persistence .Values.persistence.enabled }}
+            - name: persistent-data
+              mountPath: {{ required "persistence.mountPath is needed" .Values.persistence.mountPath }}
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -220,6 +228,11 @@ spec:
         - name: config-volume
           configMap:
             name: {{ include "universal-chart.fullname" . }}-config
+        {{- end }}
+        {{- if and .Values.persistence .Values.persistence.enabled }}
+        - name: persistent-data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "universal-chart.fullname" .)) }}
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
